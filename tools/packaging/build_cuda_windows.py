@@ -88,7 +88,7 @@ def configure_args(src: Path, build: Path, variant: str, cuda: Path, extra: list
     floor = isa_floor()
     cpu = ["-DSTRATA_ISA_FLOOR=" + floor] if floor else ["-DSTRATA_PORTABLE=ON"]
     args = ["-G", "Ninja", "-S", str(src), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release", "-DSTRATA_ENABLE_CUDA=ON",
-            "-DSTRATA_BUILD_TESTS=OFF", "-DSTRATA_NATIVE_EXPERTS=ON", "-DSTRATA_BUILD_HY4_FLASH=ON", *cpu, *VARIANTS[variant][3],
+            "-DSTRATA_BUILD_TESTS=OFF", "-DSTRATA_NATIVE_EXPERTS=ON", *cpu, "-DSTRATA_BUILD_HY4_FLASH=ON", *VARIANTS[variant][3],
             "-DCMAKE_CUDA_ARCHITECTURES=" + cuda_arch_list(archs or VARIANTS[variant][1]), "-DCMAKE_CUDA_COMPILER=%s/bin/nvcc.exe" % cu,
             "-DCUDAToolkit_ROOT=" + cu]
     if keep_symbols():
@@ -228,8 +228,6 @@ def main(argv: list[str]) -> int:
         if said != "strata-q4-lite " + version:
             fail("strata-q4-lite.exe --version says %r, not %r" % (said, "strata-q4-lite " + version))
         print("strata-q4-lite.exe: %s" % said, flush=True)
-    sym_base = ("strata-" + shape.replace("_", "-")) if shape else "strata-engine"     # the same names as build_cuda_linux.sh
-    symbols = Path(os.environ.get("SYMBOLS_DIR") or src / "symbols") / ("%s-%s-windows-x86_64-cuda-%s" % (sym_base, version, variant))
     if shape:
         named = subprocess.run([str(build / "strata.exe"), "--geometry"], capture_output=True, text=True, env=env, errors="replace").stdout.splitlines()
         if (named[0].strip() if named else "") != shape:
@@ -264,12 +262,6 @@ def main(argv: list[str]) -> int:
                 shutil.copy2(build / name, stage / name)
             elif name in targets or name == "strata.exe":
                 fail("the build made no %s" % name)
-        record = {"version": version, "source": "packaging/build_cuda_windows.py", "commit": commit[:12],
-                  "archs": list(archs), "ptx": True, "cuda": cu, "vision": "gpu-cuda" + cu.split(".")[0],
-                  "portable": not floor}
-        if floor:
-            record["isa_floor"] = floor
-        (stage / "BUILD.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
         record = {"version": version, "source": "packaging/build_cuda_windows.py", "commit": commit[:12],
                   "archs": list(archs), "ptx": True, "cuda": cu, "vision": "gpu-cuda" + cu.split(".")[0],
                   "portable": not floor}
