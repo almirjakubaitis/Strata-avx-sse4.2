@@ -84,7 +84,7 @@ def isa_floor() -> str:
     return floor
 
 
-def configure_args(src: Path, build: Path, variant: str, cuda: Path, extra: list[str], ggml_dir: str = "",
+def configure_args(src: Path, build: Path, variant: str, cuda: Path, extra: list[str],
                    archs: tuple[int, ...] | None = None) -> list[str]:
     """The release's engine configure line (CMake defaults for everything it does not name)."""
     cu = cuda.as_posix()
@@ -220,29 +220,9 @@ def main(argv: list[str]) -> int:
     if shape == "q4_lite" and (ENGINE_SRC / "src" / "q4lite" / "CMakeLists.txt").is_file():
         # the shape's package carries TWO programs: `strata` (the GGUF engine above) and `strata-q4-lite` (the standalone host of the owner's .strata files,
         # engine/src/q4lite, its own CMake project: the main engine CMake does not build it)
-        qb = Path(os.environ.get("Q4LITE_BUILD") or src / ("build-q4lite-win-" + variant))
+        qb = Path(os.environ.get("Q4LITE_BUILD") or src / ("build-q4lite-win-" + variant + suffix))
         run([cmake, "-G", "Ninja", "-S", str(ENGINE_SRC / "src" / "q4lite"), "-B", str(qb), "-DCMAKE_BUILD_TYPE=Release",
              "-DQ4LITE_CUDA_ARCH=" + Q4LITE_ARCHS[variant], "-DQ4LITE_VENDORED_ZSTD=ON", "-DCMAKE_CUDA_COMPILER=%s/bin/nvcc.exe" % cuda.as_posix()] + Q4LITE_EXTRA[variant], env)
-        run([cmake, "--build", str(qb), "-j", jobs, "--target", "strata-q4-lite"], env)
-        q4lite_exe = qb / "strata-q4-lite.exe"
-        if not q4lite_exe.is_file():
-            fail("the build made no strata-q4-lite.exe")
-        said = subprocess.run([str(q4lite_exe), "--version"], capture_output=True, text=True, env=env, errors="replace").stdout.strip()
-        if said != "strata-q4-lite " + version:
-            fail("strata-q4-lite.exe --version says %r, not %r" % (said, "strata-q4-lite " + version))
-        print("strata-q4-lite.exe: %s" % said, flush=True)
-    if shape:
-        named = subprocess.run([str(build / "strata.exe"), "--geometry"], capture_output=True, text=True, env=env, errors="replace").stdout.splitlines()
-        if (named[0].strip() if named else "") != shape:
-            fail("the engine built here says --geometry %r, not %r (the header's kGeometryName must be the shape's name)" % (named[0] if named else "", shape))
-        print("the engine is built for %s (strata.exe --geometry)" % shape, flush=True)
-    q4lite_exe = None
-    if shape == "q4_lite" and (ENGINE_SRC / "src" / "q4lite" / "CMakeLists.txt").is_file():
-        # the shape's package carries TWO programs: `strata` (the GGUF engine above) and `strata-q4-lite` (the standalone host of the owner's .strata files,
-        # engine/src/q4lite, its own CMake project: the main engine CMake does not build it)
-        qb = Path(os.environ.get("Q4LITE_BUILD") or src / ("build-q4lite-win-" + variant))
-        run([cmake, "-G", "Ninja", "-S", str(ENGINE_SRC / "src" / "q4lite"), "-B", str(qb), "-DCMAKE_BUILD_TYPE=Release",
-             "-DQ4LITE_CUDA_ARCH=" + Q4LITE_ARCHS[variant], "-DQ4LITE_VENDORED_ZSTD=ON", "-DCMAKE_CUDA_COMPILER=%s/bin/nvcc.exe" % cuda.as_posix()], env)
         run([cmake, "--build", str(qb), "-j", jobs, "--target", "strata-q4-lite"], env)
         q4lite_exe = qb / "strata-q4-lite.exe"
         if not q4lite_exe.is_file():
@@ -265,13 +245,13 @@ def main(argv: list[str]) -> int:
                 shutil.copy2(build / name, stage / name)
             elif name in targets or name == "strata.exe":
                 fail("the build made no %s" % name)
+        if q4lite_exe is not None:
+            shutil.copy2(q4lite_exe, stage / "strata-q4-lite.exe")
         record = {"version": version, "source": "packaging/build_cuda_windows.py", "commit": commit[:12],
                   "archs": list(archs), "ptx": True, "cuda": cu, "vision": "gpu-cuda" + cu.split(".")[0],
                   "portable": not floor}
         if floor:
             record["isa_floor"] = floor
-        if q4lite_exe is not None:
-            shutil.copy2(q4lite_exe, stage / "strata-q4-lite.exe")
         (stage / "BUILD.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
         venv = dict(env, VISION_BUILD_DIR=str(vision_dir), BUILD_JOBS=jobs, VISION_ARCHS=";".join(str(a) for a in archs))
         if keep_symbols():

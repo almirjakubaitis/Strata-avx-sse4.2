@@ -12,8 +12,7 @@
 # the picture reader is built for the same floor. A floor build starts only on a CPU that has that floor, never on an older one.
 #
 # Run it on a Linux x86_64 box with the CUDA toolkit of that variant on PATH (nvcc; CUDA_HOME=<toolkit> names its lib64 for the library bundle when it is not /usr/local/cuda) and a Python 3 venv with requirements.txt and
-# requirements-build.txt. ggml comes from the vendored engine/third_party/strata-ggml: nothing is downloaded. STRATA_GGML_DIR=<llama.cpp checkout>
-# builds from that checkout instead (an override, kept for two releases).
+# requirements-build.txt. A release build links no ggml and downloads nothing.
 # The package lands in $OUT (default ./out-engine-<variant>, with -<floor> appended in an older-CPU build). Nothing is uploaded.
 #
 # The cuda12 package is the one the feed and docs/DOCKER.md offer to Pascal and Volta cards, so it needs machine code for sm_60,
@@ -40,6 +39,11 @@ floor_suffix=""; [ -z "$floor" ] || floor_suffix="-$floor"
 out=${OUT:-$repo/out-engine-$variant$floor_suffix}
 build=${BUILD:-$repo/build-$variant$floor_suffix}
 py=${PYTHON:-python3}
+cudafull=$(nvcc --version | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)
+case "$variant:$cudafull" in
+  cuda12:12.*|cuda13:13.*) ;;
+  *) echo "build_cuda_linux.sh: $variant needs the matching CUDA toolkit; nvcc here is ${cudafull:-missing}" >&2; exit 2 ;;
+esac
 if [ -n "$floor" ]; then
   # an older-CPU build replaces STRATA_PORTABLE (CMakeLists.txt: the two exclude each other); the picture reader takes the same floor
   engine_cpu_flags="-DSTRATA_ISA_FLOOR=$floor"
@@ -48,11 +52,6 @@ else
   engine_cpu_flags="-DSTRATA_PORTABLE=ON"
   vision_cpu_flags="-DSTRATA_PORTABLE=ON"
 fi
-cudafull=$(nvcc --version | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)
-case "$variant:$cudafull" in
-  cuda12:12.*|cuda13:13.*) ;;
-  *) echo "build_cuda_linux.sh: $variant needs the matching CUDA toolkit; nvcc here is ${cudafull:-missing}" >&2; exit 2 ;;
-esac
 
 real=""; for a in $(echo "$archs" | tr ';,' '  '); do real="$real;${a}-real"; done; real=${real#;}
 last=$(echo "$archs" | tr ';,' '  ' | awk '{print $NF}')
@@ -82,7 +81,7 @@ if [ "${SHAPE:-}" = q4_lite ] && [ -f engine/src/q4lite/CMakeLists.txt ]; then
   # cuda13: -DQ4LITE_BW_Q4=ON compiles in the NVIDIA paths an RTX 50 owner can opt in to (STRATA_NV_Q4=1 / STRATA_BW_Q4=1) and adds an
   # sm_120a image to the sm_120 one.  With neither switch set the program is the stock one (same kernels, same start): REVIEW-NV, 0.1.76.
   case "$variant" in cuda12) q4a="60;61;70;75;80;86;89;120"; q4bw="" ;; *) q4a="75;86;89;120"; q4bw="-DQ4LITE_BW_Q4=ON" ;; esac
-  q4build=${Q4LITE_BUILD:-$repo/build-q4lite-$variant}
+  q4build=${Q4LITE_BUILD:-$repo/build-q4lite-$variant$floor_suffix}
   # shellcheck disable=SC2086
   cmake -G Ninja -S engine/src/q4lite -B "$q4build" -DCMAKE_BUILD_TYPE=Release "-DQ4LITE_CUDA_ARCH=$q4a" -DQ4LITE_VENDORED_ZSTD=ON -DCMAKE_CXX_FLAGS=-DSTRATA_GGUF_MAIN_DISABLED=1 $q4bw $shape_rpath
   cmake --build "$q4build" --target strata-q4-lite -j "$(nproc)"
